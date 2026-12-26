@@ -10,7 +10,14 @@ import {
   type UsageProviderKind,
   type UsageSummaryInput,
 } from "@t3tools/contracts/usage";
-import { CircleAlertIcon, ChevronDownIcon, InfoIcon, SlidersHorizontalIcon } from "lucide-react";
+import {
+  ExternalLinkIcon,
+  ArrowDownLeftIcon,
+  CircleAlertIcon,
+  ChevronDownIcon,
+  InfoIcon,
+  SlidersHorizontalIcon,
+} from "lucide-react";
 import { T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react";
 import { Fragment, useEffect, useEffectEvent, useRef, useState } from "react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
@@ -31,6 +38,8 @@ import {
   type MergedUsage,
 } from "@t3tools/shared/usageMerge";
 
+import { threadPopoutsSupported } from "../../threadPopoutStore";
+import { usagePortal, useUsageWindow, type Surface } from "./UsageWindow";
 import { cn } from "../../lib/utils";
 import {
   handleHighlightedPinKeyDown,
@@ -189,7 +198,15 @@ function UsageModelDialogHost({
   );
 }
 
-export function UsagePage() {
+export function UsagePage({
+  surface,
+  onSurfaceChange,
+}: {
+  surface: Surface | null;
+  onSurfaceChange: (next: Surface | null) => void;
+}) {
+  const { detach, bringBack } = useUsageWindow(surface, onSurfaceChange);
+  const view = surface?.window ?? globalThis.window;
   const [preferences, setPreferences] = useState(readUsagePagePreferences);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const hour12 = usePrimarySettings((settings) => resolveHour12(settings.timestampFormat));
@@ -312,7 +329,8 @@ export function UsagePage() {
     if (command === "usage.open") {
       event.preventDefault();
       event.stopPropagation();
-      modalActionsRef.current?.close();
+      if (surface) view.close();
+      else modalActionsRef.current?.close();
       return;
     }
     const metricOption = METRIC_OPTIONS.find((option) => option.command === command);
@@ -327,9 +345,9 @@ export function UsagePage() {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window capture keydown listener for usage metric, period, and close shortcuts
   useEffect(() => {
-    globalThis.window.addEventListener("keydown", onUsageKeyDown, true);
-    return () => globalThis.window.removeEventListener("keydown", onUsageKeyDown, true);
-  }, []);
+    view.addEventListener("keydown", onUsageKeyDown, true);
+    return () => view.removeEventListener("keydown", onUsageKeyDown, true);
+  }, [view]);
 
   const refreshWindow = () => {
     if (refreshingRef.current) return;
@@ -538,12 +556,24 @@ export function UsagePage() {
     </div>
   );
 
-  return (
-    <AppRouteModal label={gt`Usage`} actionsRef={modalActionsRef}>
+  const action = surface ? gt`Return to main window` : gt`Pop out into window`;
+  const content = (
+    <>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <header className="@container/usage-header flex min-h-12 shrink-0 items-center gap-1 border-b ps-5 pe-2">
           {topbarContent}
-          <AppRouteModalClose />
+          {threadPopoutsSupported ? (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              title={action}
+              aria-label={action}
+              onClick={() => void (surface ? bringBack() : detach())}
+            >
+              {surface ? <ArrowDownLeftIcon aria-hidden /> : <ExternalLinkIcon aria-hidden />}
+            </Button>
+          ) : null}
+          {surface ? null : <AppRouteModalClose />}
         </header>
 
         <ScrollArea className="min-h-0 flex-1" observeContent>
@@ -623,6 +653,19 @@ export function UsagePage() {
           }}
         />
       ) : null}
+    </>
+  );
+  return surface ? (
+    usagePortal(
+      surface,
+      <>
+        <title>{gt`Usage`}</title>
+        {content}
+      </>,
+    )
+  ) : (
+    <AppRouteModal label={gt`Usage`} actionsRef={modalActionsRef}>
+      {content}
     </AppRouteModal>
   );
 }

@@ -495,6 +495,7 @@ function SegmentTriggers({
           {paceMark ? (
             <span
               className="absolute inset-y-0 flex w-1.5 -translate-x-1/2 flex-col justify-between"
+              data-usage-part="pace-marker"
               style={paceMark.tick}
             >
               {/* Keep the middle clear when the bar carries an account name or a segment number. */}
@@ -519,6 +520,16 @@ function SegmentTriggers({
         </div>
         <span
           aria-hidden
+          data-usage-part="segment-number"
+          data-placement={
+            fullHeightMarker
+              ? "hidden"
+              : pacePercent === null
+                ? "center"
+                : pacePercent > 50
+                  ? "left"
+                  : "right"
+          }
           className="absolute inset-0 flex items-center justify-center overflow-hidden rounded-md text-3xs leading-none font-semibold text-foreground/80 tabular-nums @2xl/pool:hidden"
         >
           {index}
@@ -703,7 +714,10 @@ function PoolWindowCard({
   const m = useMessages();
   const nextRefill = pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
   return (
-    <div className="grid items-center gap-x-6 gap-y-3 rounded-lg border border-border/60 p-4 md:grid-cols-[11rem_minmax(0,1fr)]">
+    <div
+      data-usage-part="limit"
+      className="grid items-center gap-x-6 gap-y-3 rounded-lg border border-border/60 p-4 md:grid-cols-[11rem_minmax(0,1fr)]"
+    >
       <div className="flex flex-col gap-1">
         {label !== null ? (
           <span className="text-sm font-medium text-foreground">{label ?? pool.label}</span>
@@ -814,7 +828,7 @@ function PoolSection({
   const windows = displayLimitWindows(pool);
   const m = useMessages();
   return (
-    <section className="flex flex-col gap-3">
+    <section data-usage-part="provider" className="flex flex-col gap-3">
       <div className="flex items-center gap-1">
         <h2 className="flex items-center gap-2 text-sm font-medium text-foreground">
           <ProviderInstanceIcon
@@ -868,7 +882,7 @@ export function UsageLimitsPooled({
     (link) => !pools.some((pool) => pool.driver === link.driver),
   );
   return (
-    <div className="flex flex-col gap-8">
+    <div data-usage-part="pools" className="flex flex-col gap-8">
       {pools.length === 0 &&
       notices.length === 0 &&
       externalLinks.length === 0 &&

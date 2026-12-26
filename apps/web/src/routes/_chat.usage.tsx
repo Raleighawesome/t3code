@@ -1,7 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { UsagePage } from "../components/usage/UsagePage";
-
+// The chat layout keeps Usage mounted when it moves into a desktop window.
 export const Route = createFileRoute("/_chat/usage")({
-  component: UsagePage,
+  component: () => null,
 });

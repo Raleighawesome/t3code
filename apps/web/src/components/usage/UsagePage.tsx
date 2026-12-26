@@ -1,3 +1,4 @@
+import "./usagePopout.css";
 import { ChatGptUsageButton } from "../settings/ChatGptUsageButton";
 import { usesChatGptSharing } from "@t3tools/shared/usageLimits";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
@@ -10,7 +11,14 @@ import {
   type UsageProviderKind,
   type UsageSummaryInput,
 } from "@t3tools/contracts/usage";
-import { CircleAlertIcon, ChevronDownIcon, InfoIcon, SlidersHorizontalIcon } from "lucide-react";
+import {
+  ExternalLinkIcon,
+  ArrowDownLeftIcon,
+  CircleAlertIcon,
+  ChevronDownIcon,
+  InfoIcon,
+  SlidersHorizontalIcon,
+} from "lucide-react";
 import { T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react";
 import { Fragment, useEffect, useEffectEvent, useRef, useState } from "react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
@@ -31,6 +39,8 @@ import {
   type MergedUsage,
 } from "@t3tools/shared/usageMerge";
 
+import { threadPopoutsSupported } from "../../threadPopoutStore";
+import { usagePortal, useUsageWindow, type Surface } from "./UsageWindow";
 import { cn } from "../../lib/utils";
 import {
   handleHighlightedPinKeyDown,
@@ -189,7 +199,15 @@ function UsageModelDialogHost({
   );
 }
 
-export function UsagePage() {
+export function UsagePage({
+  surface,
+  onSurfaceChange,
+}: {
+  surface: Surface | null;
+  onSurfaceChange: (next: Surface | null) => void;
+}) {
+  const { detach, bringBack } = useUsageWindow(surface, onSurfaceChange);
+  const view = surface?.window ?? globalThis.window;
   const [preferences, setPreferences] = useState(readUsagePagePreferences);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const hour12 = usePrimarySettings((settings) => resolveHour12(settings.timestampFormat));
@@ -312,7 +330,8 @@ export function UsagePage() {
     if (command === "usage.open") {
       event.preventDefault();
       event.stopPropagation();
-      modalActionsRef.current?.close();
+      if (surface) view.close();
+      else modalActionsRef.current?.close();
       return;
     }
     const metricOption = METRIC_OPTIONS.find((option) => option.command === command);
@@ -327,9 +346,9 @@ export function UsagePage() {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window capture keydown listener for usage metric, period, and close shortcuts
   useEffect(() => {
-    globalThis.window.addEventListener("keydown", onUsageKeyDown, true);
-    return () => globalThis.window.removeEventListener("keydown", onUsageKeyDown, true);
-  }, []);
+    view.addEventListener("keydown", onUsageKeyDown, true);
+    return () => view.removeEventListener("keydown", onUsageKeyDown, true);
+  }, [view]);
 
   const refreshWindow = () => {
     if (refreshingRef.current) return;
@@ -396,8 +415,30 @@ export function UsagePage() {
       : gt`${{ start: formatDayShort(shownWindow.sinceDay, locale) }} to ${{ end: formatDayShort(shownWindow.untilDay, locale) }}`;
   const windowOptionLabel = WINDOW_OPTIONS.find((option) => option.days === windowDays)?.label;
   const metricOptionLabel = METRIC_OPTIONS.find((option) => option.value === metric)?.label;
+  const periodSelect = (
+    <Select value={String(windowDays)} onValueChange={(value) => selectWindow(Number(value))}>
+      <SelectTrigger
+        aria-label={gt`Usage period`}
+        size="compact"
+        variant="ghost"
+        className="w-auto min-w-0"
+      >
+        <SelectValue>{windowOptionLabel && m(windowOptionLabel)}</SelectValue>
+      </SelectTrigger>
+      <SelectPopup align="end" alignItemWithTrigger={false}>
+        {WINDOW_OPTIONS.map((option) => (
+          <SelectItem key={option.days} value={String(option.days)} title={shortcutTitle(option)}>
+            {m(option.label)}
+          </SelectItem>
+        ))}
+      </SelectPopup>
+    </Select>
+  );
   const topbarContent = (
-    <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 py-2 @4xl/usage-header:flex">
+    <div
+      data-usage-part="tools"
+      className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 py-2 @4xl/usage-header:flex"
+    >
       <WorkspaceBreadcrumb ariaLabel={gt`Usage breadcrumb`} className="min-w-0">
         <WorkspaceBreadcrumbItem>
           <h1>
@@ -432,11 +473,18 @@ export function UsagePage() {
           {windowLabel}
         </span>
       ) : null}
-      <div className="ms-auto hidden shrink-0 items-center justify-end gap-2 @4xl/usage-header:flex">
+      <div
+        data-usage-part="tabs"
+        className="ms-auto hidden shrink-0 items-center justify-end gap-2 @4xl/usage-header:flex"
+      >
+        {surface && !showingLimits ? (
+          <div data-usage-part="short-period">{periodSelect}</div>
+        ) : null}
         {/* Limits are always current, so they have no period. The period sits before the metric
             tabs so dropping it never moves them. */}
         {showingLimits ? null : (
           <ToggleGroup
+            data-usage-part="period-tabs"
             aria-label={gt`Usage period`}
             variant="segmented"
             value={[String(windowDays)]}
@@ -478,30 +526,11 @@ export function UsagePage() {
           <RefreshIcon size="sm" refreshing={isRefreshing} />
         </Button>
       </div>
-      <div className="ms-auto flex shrink-0 items-center justify-end gap-1 @4xl/usage-header:hidden">
-        {showingLimits ? null : (
-          <Select value={String(windowDays)} onValueChange={(value) => selectWindow(Number(value))}>
-            <SelectTrigger
-              aria-label={gt`Usage period`}
-              size="compact"
-              variant="ghost"
-              className="w-auto min-w-0"
-            >
-              <SelectValue>{windowOptionLabel && m(windowOptionLabel)}</SelectValue>
-            </SelectTrigger>
-            <SelectPopup align="end" alignItemWithTrigger={false}>
-              {WINDOW_OPTIONS.map((option) => (
-                <SelectItem
-                  key={option.days}
-                  value={String(option.days)}
-                  title={shortcutTitle(option)}
-                >
-                  {m(option.label)}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-        )}
+      <div
+        data-usage-part="selects"
+        className="ms-auto flex shrink-0 items-center justify-end gap-1 @4xl/usage-header:hidden"
+      >
+        {showingLimits ? null : periodSelect}
         <Select
           value={metric}
           onValueChange={(value) => {
@@ -538,16 +567,34 @@ export function UsagePage() {
     </div>
   );
 
-  return (
-    <AppRouteModal label={gt`Usage`} actionsRef={modalActionsRef}>
+  const action = surface ? gt`Return to main window` : gt`Pop out into window`;
+  const content = (
+    <>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="@container/usage-header flex min-h-12 shrink-0 items-center gap-1 border-b ps-5 pe-2">
+        <header
+          data-usage-part={surface ? "titlebar" : undefined}
+          className={cn(
+            "@container/usage-header flex min-h-12 shrink-0 items-center gap-1 border-b ps-5 pe-2",
+            surface && "drag-region",
+          )}
+        >
           {topbarContent}
-          <AppRouteModalClose />
+          {threadPopoutsSupported ? (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              title={action}
+              aria-label={action}
+              onClick={() => void (surface ? bringBack() : detach())}
+            >
+              {surface ? <ArrowDownLeftIcon aria-hidden /> : <ExternalLinkIcon aria-hidden />}
+            </Button>
+          ) : null}
+          {surface ? null : <AppRouteModalClose />}
         </header>
 
         <ScrollArea className="min-h-0 flex-1" observeContent>
-          <WorkspacePageContainer width="wide">
+          <WorkspacePageContainer width="wide" data-usage-part={surface ? "body" : undefined}>
             {accessPrompts.length > 0 ? (
               <UsageAccessQuestion prompts={accessPrompts} />
             ) : selectedEnvironments.length === 0 ? (
@@ -623,6 +670,19 @@ export function UsagePage() {
           }}
         />
       ) : null}
+    </>
+  );
+  return surface ? (
+    usagePortal(
+      surface,
+      <>
+        <title>{gt`Usage`}</title>
+        {content}
+      </>,
+    )
+  ) : (
+    <AppRouteModal label={gt`Usage`} actionsRef={modalActionsRef}>
+      {content}
     </AppRouteModal>
   );
 }
@@ -699,13 +759,16 @@ function UsageOverview({
   const rankedProviders = rankProvidersByMetric(activeProviders, merged.providers, metric);
 
   return (
-    <div aria-busy={loadingPartial} className="flex flex-col gap-6">
+    <div aria-busy={loadingPartial} data-usage-part="overview" className="flex flex-col gap-6">
       {sourceMessages.map((message) => (
         <p key={message} className="mb-4 text-sm text-muted-foreground">
           {message}
         </p>
       ))}
-      <section className="grid gap-6 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
+      <section
+        data-usage-part="summary"
+        className="grid gap-6 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]"
+      >
         <div className="flex min-w-0 flex-col gap-5">
           <div className="flex flex-col gap-1">
             <p
@@ -947,7 +1010,7 @@ function UsageOverview({
         </div>
 
         {breakdown === "model" ? (
-          <table className="w-full text-sm">
+          <table data-usage-part="models" className="w-full text-sm">
             <thead>
               <tr className="border-b border-border text-right text-xs text-muted-foreground">
                 <th className="py-2 pr-3 pl-2 text-left font-normal">#</th>
@@ -1487,7 +1550,7 @@ function UsageSkeleton() {
         <div className="flex flex-col gap-3">
           <Skeleton className="h-5 w-24" />
           <div className="flex flex-col gap-1">
-            <Skeleton className="ml-16 h-56" />
+            <Skeleton className="ml-16 h-[var(--usage-plot-height,14rem)]" />
             <Skeleton className="ml-16 h-4" />
           </div>
         </div>

@@ -253,6 +253,31 @@ function stylesLoaded(child: Document): Promise<unknown> {
   );
 }
 
+export async function openDesktopPopout(signal: AbortSignal) {
+  openedPopouts += 1;
+  const name = `t3-thread-popout:${openedPopouts}`;
+  await window.desktopBridge?.allowThreadPopout(name);
+  if (signal.aborted) return null;
+  const child = window.open("about:blank", name, "popup");
+  if (child === null) throw new Error("Window blocked");
+  makeNodesWithThisDocument(child.document);
+  trackPenPresses(child.document);
+  const stopMirroringDocument = mirrorDocumentStyles(child.document);
+  const stopTrackingWindowButtons = trackWindowButtons(child.document, name);
+  const stopMirroringStyles = () => {
+    stopMirroringDocument();
+    stopTrackingWindowButtons();
+  };
+  return {
+    name,
+    window: child,
+    stopMirroringStyles,
+    ready: stylesLoaded(child.document),
+    chat: createPopoutContainer(child.document),
+    popups: createPopoutContainer(child.document),
+  };
+}
+
 const opening = new Set<string>();
 // One entry for each open that is still waiting. `closeAllThreadPopouts` calls them.
 const cancelPendingOpens = new Set<() => void>();
@@ -273,30 +298,19 @@ export async function openThreadPopout(
   // A second request for the same thread can arrive while the first one waits.
   if (opening.has(key)) return true;
   opening.add(key);
-  let cancelled = false;
+  const controller = new AbortController();
   // The window and its style mirror until the store lists them. An open that stops before then
   // closes both.
   let pending: { readonly window: Window; readonly stopMirroringStyles: () => void } | null = null;
   const cancel = () => {
-    cancelled = true;
+    controller.abort();
     pending?.window.close();
   };
   cancelPendingOpens.add(cancel);
   try {
-    openedPopouts += 1;
-    const name = `t3-thread-popout:${openedPopouts}`;
-    await window.desktopBridge?.allowThreadPopout(name);
-    if (cancelled) return true;
-    const child = window.open("about:blank", name, "popup");
-    if (child === null) return false;
-    makeNodesWithThisDocument(child.document);
-    trackPenPresses(child.document);
-    const stopMirroringDocument = mirrorDocumentStyles(child.document);
-    const stopTrackingWindowButtons = trackWindowButtons(child.document, name);
-    const stopMirroringStyles = () => {
-      stopMirroringDocument();
-      stopTrackingWindowButtons();
-    };
+    const surface = await openDesktopPopout(controller.signal);
+    if (!surface) return true;
+    const { name, window: child, stopMirroringStyles } = surface;
     pending = { window: child, stopMirroringStyles };
     // A window closed while it gets ready never reports its styles as loaded.
     const closed = new Promise<"closed">((resolve) => {
@@ -306,11 +320,8 @@ export async function openThreadPopout(
     // must not load under Suspense instead: React holds a suspended tree back for a moment before
     // it shows it, and the composer's editor is destroyed when its first render is not shown at
     // once.
-    const ready = await Promise.race([
-      Promise.all([loadChat(), stylesLoaded(child.document)]),
-      closed,
-    ]);
-    if (ready === "closed" || cancelled || child.closed) return true;
+    const ready = await Promise.race([Promise.all([loadChat(), surface.ready]), closed]);
+    if (ready === "closed" || controller.signal.aborted || child.closed) return true;
     // The chat's file icons point at a sprite, which they find only in their own document.
     ready[0].ensurePierreIconSprite(child.document);
     const popout: ThreadPopout = {
@@ -318,8 +329,8 @@ export async function openThreadPopout(
       name,
       threadRef,
       window: child,
-      chat: createPopoutContainer(child.document),
-      popups: createPopoutContainer(child.document),
+      chat: surface.chat,
+      popups: surface.popups,
       ChatView: ready[0].ChatView,
       stopMirroringStyles,
     };
